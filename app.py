@@ -6,6 +6,7 @@ import folium
 from branca.element import Element
 from streamlit_folium import st_folium
 
+from src.model_loader import load_bundle
 from src.prediction import predict_risk, apply_realtime_safety_layer
 from src.data_analysis import load_data, feature_importance, create_feature_importance_chart
 from src.weather_api import PROVINCES, fetch_province_data, fetch_rain_map, fetch_weather_forecast_7days
@@ -26,8 +27,11 @@ if st.session_state.get("last_recorded_province") != st.session_state.get("provi
     pass
 
 
-if not Path("models/flood_model.pkl").exists(): st.error("ไม่พบโมเดล กรุณารัน generate_data.py และ train_model.py"); st.stop()
-bundle=joblib.load("models/flood_model.pkl"); df=load_data()
+@st.cache_resource(show_spinner="กำลังเตรียมโมเดล AI...")
+def get_bundle(): return load_bundle()
+try: bundle=get_bundle()
+except Exception as e: st.error(f"โหลด/เทรนโมเดลไม่สำเร็จ: {e}"); st.stop()
+df=load_data()
 if "history" not in st.session_state: st.session_state.history=[]
 
 st.header("1. เลือกจังหวัดและอัปเดตข้อมูล API")
@@ -81,44 +85,19 @@ if data and st.session_state.get("province_data_province")==province:
     elif data['critical_station_count']>0: st.warning(f"⚠️ พบสถานีระดับวิกฤต {data['critical_station_count']} สถานี")
     if data['water_stations']:
         st.subheader("สถานีระดับน้ำล่าสุด")
-        st.caption("กด “เปิดสถานี ↗” ที่อยู่ข้างชื่อสถานี เพื่อดูรายละเอียดของสถานีนั้นบน THData")
-
+        st.caption("ลิงก์อ้างอิงรายสถานี: กด “เปิดสถานี ↗” เพื่อดูรายละเอียดของสถานีนั้นบน THData")
         station_df = pd.DataFrame(data['water_stations']).rename(columns={
-            "station": "ชื่อสถานี",
-            "level_msl": "ระดับน้ำล่าสุด (ม. MSL)",
-            "trend_m": "แนวโน้ม (ม.)",
-            "situation_level": "ระดับสถานการณ์",
-            "bank_status": "สถานะเทียบตลิ่ง",
-            "source_url": "เปิดสถานี"
+            "station": "ชื่อสถานี", "level_msl": "ระดับน้ำล่าสุด (ม. MSL)",
+            "trend_m": "แนวโน้ม (ม.)", "situation_level": "ระดับสถานการณ์",
+            "bank_status": "สถานะเทียบตลิ่ง", "source_url": "อ้างอิงระดับน้ำ"
         })
-
-        # ใช้ลิงก์รายสถานีจาก API; ถ้าไม่มี URL จะลองสร้างจากรหัสสถานี
-        if "เปิดสถานี" not in station_df.columns:
-            station_df["เปิดสถานี"] = None
-
-        if "เปิดสถานี" in station_df.columns:
-            station_df["เปิดสถานี"] = station_df["เปิดสถานี"].where(
-                station_df["เปิดสถานี"].astype(str).str.startswith("https://"),
-                None
-            )
-
-        # ให้คอลัมน์ลิงก์อยู่ติดกับชื่อสถานีตามที่ผู้ใช้ร้องขอ
-        preferred_order = [
-            "ชื่อสถานี", "เปิดสถานี", "ระดับน้ำล่าสุด (ม. MSL)",
-            "แนวโน้ม (ม.)", "ระดับสถานการณ์", "สถานะเทียบตลิ่ง"
-        ]
-        ordered_columns = [c for c in preferred_order if c in station_df.columns]
-        ordered_columns += [c for c in station_df.columns if c not in ordered_columns]
-        station_df = station_df[ordered_columns]
-
+        if "อ้างอิงระดับน้ำ" not in station_df.columns:
+            station_df["อ้างอิงระดับน้ำ"] = "https://water.thdata.co/"
         st.dataframe(
-            station_df,
-            use_container_width=True,
-            hide_index=True,
+            station_df, use_container_width=True, hide_index=True,
             column_config={
-                "เปิดสถานี": st.column_config.LinkColumn(
-                    "อ้างอิงระดับน้ำ",
-                    display_text="เปิดสถานี ↗",
+                "อ้างอิงระดับน้ำ": st.column_config.LinkColumn(
+                    "อ้างอิงระดับน้ำ", display_text="เปิดสถานี ↗",
                     help="เปิดหน้ารายละเอียดของสถานีนี้บน THData"
                 ),
                 "ระดับน้ำล่าสุด (ม. MSL)": st.column_config.NumberColumn(format="%.2f"),
